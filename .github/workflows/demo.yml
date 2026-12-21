@@ -1,0 +1,55 @@
+name: Test and publish Pulse
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulse-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+      - name: Run JUnit and package Spring Boot
+        run: mvn -B verify
+      - name: Export the Java API response for the static demo
+        run: |
+          mkdir site
+          java -jar target/pulse-1.0.0.jar --server.address=127.0.0.1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/api/usage -o site/usage.json
+          jq -e '.rows | length == 239' site/usage.json
+          sed -e 's|/api/usage|./usage.json|g' -e 's|Find emerging failures|Demo snapshot from the Spring Boot API · Find emerging failures|' index.html > site/index.html
+          grep -q './usage.json' site/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
