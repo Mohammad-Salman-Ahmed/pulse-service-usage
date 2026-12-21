@@ -1,11 +1,15 @@
 # Pulse — morning service review
 
-Requires Node.js 20+ and a modern browser. No install, database or API keys.
+Run from the project root with JDK 17 and Maven 3.9 installed.
 
-    node server.mjs
+    mvn spring-boot:run
 
-Open http://127.0.0.1:3000 and use Reset to restore October 1–30, 2026.
-Run tests with `node --test test.mjs`. The server binds to loopback by default.
+Open http://localhost:8080 and select a service or search by region. Reset restores
+October 1–30, 2026. The first run downloads dependencies from Maven Central.
+No database, Node.js or API keys are needed.
+
+Run the JUnit tests with `mvn test`. To run a packaged build, use
+`mvn package` followed by `java -jar target/pulse-1.0.0.jar`.
 
 ## First decision
 
@@ -15,7 +19,12 @@ to inspect individual days. This is a triage signal, not a diagnosis.
 
 ## How it works
 
-The server reads the supplied service-usage.json snapshot once. GET /api/usage
+Spring Boot serves index.html and the API on the same port. Maven copies the
+two supplied web resources from the project root into the application jar.
+UsageService loads service-usage.json once with Jackson, checks readings and
+keeps an immutable snapshot. UsageController validates the date range and
+asks the service for matching rows. UsageTest covers filtering, bad dates,
+missing costs, duplicate records and totals. GET /api/usage
 returns cleaned rows and full-snapshot notes. Optional query parameters include
 service, from and to, e.g. `/api/usage?service=search&from=2026-10-17&to=2026-10-23`.
 The page fetches once and filters locally because the dataset is small.
@@ -39,5 +48,7 @@ Search matches service or region. Dates include both endpoints.
 This is an offline snapshot viewer. With more time, add a reconciliation view
 so an operator can compare conflicting rows with their upstream records.
 
-Codex generated the implementation, tests and documentation from the exercise
-brief and supplied JSON. No external dependencies or credentials are required.
+I asked Codex to replace the initial Node.js backend with Java 17 and Spring
+Boot because Java is the stack I know. Codex wrote the implementation,
+tests and documentation and ran the checks. The browser still uses plain
+JavaScript for the chart and the interactive filters.
