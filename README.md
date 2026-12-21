@@ -1,5 +1,11 @@
 # Pulse — morning service review
 
+[Open the interactive demo](https://mohammad-salman-ahmed.github.io/pulse-service-usage/) · [Java source](src/main/java/com/pulse) · [JUnit tests](src/test/java/com/pulse/UsageTest.java)
+
+GitHub Pages serves a snapshot exported from the Spring Boot API. The build runs the tests, starts the packaged app and saves its response for the demo. Run locally to query the API directly.
+
+## Run locally
+
 Run from the project root with JDK 17 and Maven 3.9 installed.
 
     mvn spring-boot:run
@@ -20,7 +26,7 @@ to inspect individual days. This is a triage signal, not a diagnosis.
 ## How it works
 
 Spring Boot serves index.html and the API on the same port. Maven copies the
-two supplied web resources from the project root into the application jar.
+dashboard and JSON file from the project root into the application jar.
 UsageService loads service-usage.json once with Jackson, checks readings and
 keeps an immutable snapshot. UsageController validates the date range and
 asks the service for matching rows. UsageTest covers filtering, bad dates,
