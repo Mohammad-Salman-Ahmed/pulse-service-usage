@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse · Service operations</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f9;color:#142640;font:15px system-ui;font-variant-numeric:tabular-nums}
+main,header div{width:min(1120px,92%);margin:auto}
+header{background:#11243c;color:white;padding:18px 0}
+header div,.filters,.metrics,section>div{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header b{font-size:22px;letter-spacing:-1px}
+header small{margin-left:auto;color:#89efcf}
+h1{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:32px 0 4px}
+p,label,small,th,details{color:#53657b;font-size:13px}
+p{margin:0 0 22px}
+.filters{align-items:end}
+label{flex:1;font-weight:600}
+input,select,button{font:inherit;color:inherit;border:1px solid #ccd5df;border-radius:7px;background:white;padding:9px 12px;min-height:41px}
+input,select{display:block;margin-top:5px;width:100%;min-width:140px}
+button,summary,select{cursor:pointer}
+button:hover{background:#def7f0}
+article,section,details{background:white;border:1px solid #dfe5eb;border-radius:13px;padding:20px}
+.metrics{margin:20px 0}
+article{flex:1;min-width:195px}
+strong{display:block;font-size:30px;margin:5px 0;letter-spacing:-1px}
+aside{padding:15px;background:#fff3dc;border-left:4px solid #c77510;color:#754008;border-radius:6px;line-height:1.6}
+section,details{margin:16px 0}
+h2{font-size:17px;margin:0}
+section>div{justify-content:space-between}
+#plot{display:flex;gap:4px;height:152px;align-items:end;margin:15px 0 6px;border-bottom:1px solid #cdd7df;background:repeating-linear-gradient(0deg,transparent 0 37px,#edf1f6 37px 38px)}
+#plot button{flex:1;padding:0;border:none;min-height:2px;border-radius:4px 4px 0 0;background:#128576}
+#plot button:hover,#plot button:focus{background:#db730c}
+.scroll{overflow:auto;display:block}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}
+th,td{padding:12px 9px;border-bottom:1px solid #edf1f6}
+th:first-child,td:first-child{text-align:left}
+td button{padding:0;border:0;color:#006f63;min-height:24px;font-weight:600}
+summary{font-weight:650}
+[hidden]{display:none!important}
+@media(max-width:620px){header span{display:none}.filters{gap:8px}section{padding:12px}input,select{min-width:126px}article{padding:14px}#plot{gap:2px}}
+</style>
+<header><div><b>〽 Pulse</b><span> / &nbsp; Operations</span><small id="window"></small></div></header>
+<main>
+<h1>Service overview</h1>
+<p>Find emerging failures and inspect daily traffic. All dates are inclusive.</p>
+<div class="filters">
+<label>Service<select id="service"><option value="">All services</option></select></label>
+<label>Search<input id="query" type="search" placeholder="Service or region"></label>
+<label>From<input type="date" id="from"></label>
+<label>Through<input type="date" id="to"></label>
+<button id="reset">Reset</button>
+</div>
+<p role="status" id="status">Loading readings…</p>
+<div id="results" hidden>
+<div class="metrics" id="cards"></div>
+<aside id="signal"></aside>
+<section><div><h2>Daily error rate</h2><small id="reading" aria-live="polite"></small></div>
+<div id="plot"></div><div><small id="first"></small><small>Scale starts at 0%</small><small id="last"></small></div></section>
+<section><div><h2>Services by error rate</h2><small>Select a service to isolate it</small></div>
+<div class="scroll"><table><thead><tr><th>Service</th><th>Days</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>Peak daily p95</th><th>Known cost</th></tr></thead><tbody id="list"></tbody></table></div></section>
+</div>
+<details><summary>Data quality · full dataset</summary><ul id="notes"></ul></details>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const unique=values=>[...new Set(values)].sort();
+const sum=(rows,key)=>rows.reduce((total,r)=>total+(r[key]??0),0);
+const rate=rows=>100*sum(rows,'errors')/sum(rows,'requests');
+const number=n=>n.toLocaleString('en-US');
+const pct=n=>n.toFixed(2)+'%';
+const cost=rows=>rows.some(r=>r.cost_usd!=null)
+  ? '$'+(sum(rows,'cost_usd')).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
+const make=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
+function insight(groups,days){
+  const width=Math.min(7,Math.floor(days.length/2));
+  if(!width) return 'Select at least two days to compare error rates.';
+  const previous=days.slice(-2*width,-width), current=days.slice(-width);
+  const changes=[];
+  for(const {name,rows} of groups){
+    const before=rows.filter(r=>previous.includes(r.date)), after=rows.filter(r=>current.includes(r.date));
+    if(unique(before.concat(after).map(r=>r.date)).length===2*width)
+      changes.push({name,before:rate(before),after:rate(after),delta:rate(after)-rate(before)});
+  }
+  const worst=changes.sort((a,b)=>b.delta-a.delta)[0];
+  if(!worst) return 'Insufficient coverage for a complete comparison.';
+  const period='Last '+width+' vs previous '+width+' day(s) · '+changes.length+' of '+groups.length+' services compared. ';
+  return period+(worst.delta>=0.1 ? 'Investigate '+worst.name+' first. Its error rate rose from '+pct(worst.before)+' to '+pct(worst.after)+' (+'+worst.delta.toFixed(2)+' percentage points).' : 'No increase reached 0.10 percentage points.');
+}
+function start({rows,notes}){
+  const dates=unique(rows.map(r=>r.date));
+  const service=el('service'), query=el('query'), from=el('from'), to=el('to');
+  for(const name of unique(rows.map(r=>r.service)))service.add(new Option(name,name));
+  for(const input of [from,to]){input.min=dates[0];input.max=dates.at(-1)}
+  el('window').textContent=dates[0]+'  →  '+dates.at(-1);
+  el('notes').replaceChildren(...notes.map(n=>make('li',n)));
+  function draw(){
+    const days=dates.filter(d=>d>=from.value&&d<=to.value);
+    const selected=rows.filter(r=>days.includes(r.date)&&(!service.value||r.service===service.value)
+      &&(r.service+' '+r.region).includes(query.value.trim().toLowerCase()));
+    const invalid=!from.value||!to.value||from.value>to.value||!from.validity.valid||!to.validity.valid;
+    el('results').hidden=invalid||!selected.length;
+    el('status').textContent=invalid?'Choose a valid range within the dataset.':!selected.length?'No matching readings. Try Reset.':'';
+    if(el('results').hidden)return;
+    const groups=unique(selected.map(r=>r.service)).map(name=>({name,rows:selected.filter(r=>r.service===name)}))
+      .sort((a,b)=>rate(b.rows)-rate(a.rows));
+    el('cards').replaceChildren();
+    for(const [title,value,note] of [
+      ['Requests',number(sum(selected,'requests')),selected.length+' service readings'],
+      ['Error rate',pct(rate(selected)),number(sum(selected,'errors'))+' failed requests'],
+      ['Known spend',cost(selected),selected.filter(r=>r.cost_usd==null).length+' unpriced readings']
+    ]){
+      const card=document.createElement('article');
+      card.append(make('small',title),make('strong',value),make('small',note));
+      el('cards').append(card);
+    }
+    el('signal').textContent=insight(groups,days);
+    const daily=days.map(day=>rate(selected.filter(r=>r.date===day)));
+    const peak=Math.max(...daily.filter(Number.isFinite),0.001);
+    el('plot').replaceChildren();
+    days.forEach((day,i)=>{
+      const bar=make('button','');
+      bar.title=day+' · '+(Number.isFinite(daily[i])?pct(daily[i]):'No data');
+      bar.setAttribute('aria-label',bar.title);
+      bar.style.height=(100*daily[i]/peak||0)+'%';
+      if(!Number.isFinite(daily[i]))bar.style.background='#aaa';
+      bar.onclick=bar.onfocus=bar.onmouseenter=()=>el('reading').textContent=bar.title;
+      if(i===days.length-1)bar.onclick();
+      el('plot').append(bar);
+    });
+    el('first').textContent=days[0];el('last').textContent=days.at(-1);
+    el('list').replaceChildren();
+    for(const {name,rows} of groups){
+      const tr=document.createElement('tr'), link=make('button',name);
+      link.onclick=()=>{service.value=name;draw();service.focus()};
+      tr.insertCell().append(link);
+      const latency=rows.map(r=>r.p95_ms).filter(Number.isFinite);
+      for(const value of [unique(rows.map(r=>r.date)).length+'/'+days.length,number(sum(rows,'requests')),
+        number(sum(rows,'errors')),pct(rate(rows)),latency.length?Math.max(...latency)+' ms':'—',cost(rows)])
+        tr.insertCell().textContent=value;
+      el('list').append(tr);
+    }
+  }
+  for(const input of [service,query,from,to])input.oninput=draw;
+  el('reset').onclick=()=>{service.value=query.value='';from.value=dates[0];to.value=dates.at(-1);draw()};
+  el('reset').click();
+}
+fetch('/api/usage').then(r=>r.json()).then(start).catch(()=>el('status').textContent='Unable to display usage data. Reload to retry.');
+</script>
+</html>
